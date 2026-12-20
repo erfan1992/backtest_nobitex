@@ -1,18 +1,18 @@
-name: Backtest Nobitex 5m
+name: Backtest Compare
 
 on:
   workflow_dispatch:
     inputs:
       symbols:
-        description: "Symbols, comma separated (e.g. BTCUSDT,ETHUSDT)"
+        description: "Symbols, comma separated"
         required: false
-        default: "BTCUSDT"
+        default: "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT"
       days:
         description: "How many days back"
         required: false
         default: "90"
       source:
-        description: "Data source: nobitex (only ~7 days of 5m) or binance (long history)"
+        description: "Data source: binance (long history) or nobitex (~7 days of 5m)"
         required: false
         default: "binance"
 
@@ -20,13 +20,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: backtest
+  group: backtest-compare
   cancel-in-progress: false
 
 jobs:
-  backtest:
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -37,19 +37,19 @@ jobs:
       - name: Install dependencies
         run: pip install pandas numpy requests
 
-      - name: Run backtest
+      - name: Run comparison
         env:
           SYMBOLS: ${{ github.event.inputs.symbols }}
           DAYS: ${{ github.event.inputs.days }}
           SOURCE: ${{ github.event.inputs.source }}
         run: |
           mkdir -p results
-          python backtest_nobitex.py "$SYMBOLS" "$DAYS" "$SOURCE" 2>&1 | tee results/backtest_result.txt
-          [ -f trades_nobitex.csv ] && mv trades_nobitex.csv results/trades_nobitex.csv || true
+          python backtest_compare.py "$SYMBOLS" "$DAYS" "$SOURCE" 2>&1 | tee results/compare_result.txt
+          [ -f compare.csv ] && mv compare.csv results/compare.csv || true
           {
-            echo '### Nobitex 5m backtest'
+            echo '### Backtest comparison'
             echo '```'
-            cat results/backtest_result.txt
+            sed -n '/=== Per symbol/,$p' results/compare_result.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -62,7 +62,7 @@ jobs:
             echo "No changes"
             exit 0
           fi
-          git commit -m "Update backtest results"
+          git commit -m "Update comparison results"
           for i in 1 2 3; do
             git pull --rebase -X theirs origin "${GITHUB_REF_NAME}" && git push && exit 0
             sleep 3
