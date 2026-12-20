@@ -1,22 +1,31 @@
 Downloading BTCUSDT (90 days, 5m) from binance ...
-BTCUSDT: 25920 bars, 2026-09-21 19:35:00+00:00 -> 2026-12-20 19:30:00+00:00
-BTCUSDT: 514 trades
+BTCUSDT: 25920 bars, 2026-09-21 19:45:00+00:00 -> 2026-12-20 19:40:00+00:00
+BTCUSDT: 137 trades
 
-=== Overall (gross, no fees) ===
-{'trades': 514, 'win%': 33.1, 'avgR': -0.008, 'totalR': -4.3, 'PF': 0.99, 'maxDD_R': 37.27}
-=== Overall (net, fee 0.20% per side) ===
-{'trades': 514, 'win%': 15.2, 'avgR': -2.922, 'totalR': -1501.67, 'PF': 0.04, 'maxDD_R': 1498.22}
+=== TP / SL counts (137 trades, SL mode: triangle) ===
+TP1 (1R) reached:   68  (49.6%)
+TP2 (2R) reached:   42  (30.7%)
+TP3 (3R) reached:   30  (21.9%)
+TP4 (4R) reached:   25  (18.2%)
+TP5 (5R) reached:   18  (13.1%)
+Stopped out (SL) total: 101  | SL without any TP: 64 (46.7%)
+All TPs hit: 18 | timeout: 18
+Highest TP reached per trade: {'none': 69, 'TP1': 26, 'TP2': 12, 'TP3': 5, 'TP4': 7, 'TP5': 18}
+Median stop distance: 0.69% of price
 
-=== Per symbol (net) ===
-         trades  win%   avgR   totalR    PF  maxDD_R
-BTCUSDT   514.0  15.2 -2.922 -1501.67  0.04  1498.22
+=== Fixed SL, 20% scale-out at each TP (gross) ===
+{'trades': 137, 'win%': 35.8, 'avgR': 0.039, 'totalR': 5.37, 'PF': 1.07, 'maxDD_R': 8.25}
+=== Fixed SL (net, fee 0.20% per side) ===
+{'trades': 137, 'win%': 27.0, 'avgR': -0.775, 'totalR': -106.2, 'PF': 0.34, 'maxDD_R': 103.69}
 
-=== Per side (net) ===
+=== SL to break-even after TP1 (gross) ===
+{'trades': 137, 'win%': 51.8, 'avgR': 0.002, 'totalR': 0.26, 'PF': 1.0, 'maxDD_R': 16.25}
+=== Break-even variant (net) ===
+{'trades': 137, 'win%': 24.1, 'avgR': -0.812, 'totalR': -111.31, 'PF': 0.25, 'maxDD_R': 108.8}
+
+=== Per side (fixed SL, net) ===
       trades  win%   avgR  totalR    PF  maxDD_R
-BUY    253.0  12.6 -3.254 -823.19  0.03   819.74
-SELL   261.0  17.6 -2.600 -678.48  0.06   672.41
-
-Exit reasons: {'SL': 342, 'TP': 169, 'TIMEOUT': 3}
-Break-even win rate at RR 1:2 (no fees): 33.3%
+BUY     82.0  19.5 -1.047  -85.86  0.18    83.35
+SELL    55.0  38.2 -0.370  -20.34  0.63    26.89
 
 Trades saved to trades_nobitex.csv
