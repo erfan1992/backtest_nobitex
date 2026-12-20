@@ -11,7 +11,7 @@ Strategy (based on the Smart Radar bot logic: fractal pivots + trendlines):
   If SL and TP are hit in the same bar, SL is assumed (conservative).
 
 Usage:
-    python backtest_nobitex.py [SYMBOLS] [DAYS]
+    python backtest_nobitex.py [SYMBOLS] [DAYS] [nobitex|binance]
     python backtest_nobitex.py BTCUSDT,ETHUSDT 90
 """
 import sys
@@ -98,6 +98,46 @@ def fetch_nobitex(symbol, days):
     df.index = pd.to_datetime(df["t"], unit="s", utc=True)
     df = df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
     return df.dropna(subset=["Open", "High", "Low", "Close"])
+
+
+def fetch_binance(symbol, days):
+    """Longer history (Binance spot, same USDT pair) - Nobitex only serves ~7 days of 5m."""
+    bases = ["https://data-api.binance.vision", "https://api.binance.com"]
+    end = int(time.time() * 1000)
+    cur = end - days * 86400 * 1000
+    rows = []
+    bi = 0
+    while cur < end:
+        ok = False
+        for _ in range(2 * len(bases)):
+            try:
+                r = requests.get(bases[bi % len(bases)] + "/api/v3/klines", headers=HEADERS, timeout=30,
+                                 params={"symbol": symbol, "interval": f"{RESOLUTION}m",
+                                         "startTime": cur, "limit": 1000})
+                if r.status_code != 200:
+                    print(f"  {bases[bi % len(bases)]} -> HTTP {r.status_code}: {r.text[:100]}")
+                    bi += 1
+                    time.sleep(1)
+                    continue
+                part = r.json()
+                ok = True
+                break
+            except Exception as exc:
+                print(f"  request error: {exc}")
+                bi += 1
+                time.sleep(1)
+        if not ok or not part:
+            break
+        rows += part
+        cur = part[-1][0] + 1
+        time.sleep(0.15)
+    if not rows:
+        return None
+    df = pd.DataFrame(rows).iloc[:, :6]
+    df.columns = ["t", "Open", "High", "Low", "Close", "Volume"]
+    df.index = pd.to_datetime(df["t"], unit="ms", utc=True)
+    df = df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
+    return df[~df.index.duplicated(keep="last")].dropna()
 
 
 # ------------------------- logic -------------------------
@@ -249,10 +289,11 @@ def report(tr):
 def main():
     symbols = [s.strip() for s in sys.argv[1].split(",") if s.strip()] if len(sys.argv) > 1 else SYMBOLS
     days = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].strip() else DAYS
+    source = sys.argv[3].strip().lower() if len(sys.argv) > 3 and sys.argv[3].strip() else "nobitex"
     all_tr = []
     for sym in symbols:
-        print(f"Downloading {sym} ({days} days, {RESOLUTION}m) from Nobitex ...")
-        df = fetch_nobitex(sym, days)
+        print(f"Downloading {sym} ({days} days, {RESOLUTION}m) from {source} ...")
+        df = fetch_binance(sym, days) if source == "binance" else fetch_nobitex(sym, days)
         if df is None or len(df) < 200:
             print(f"{sym}: no data (check symbol name or API access)")
             continue
