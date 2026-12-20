@@ -6,6 +6,10 @@ Strategy (fractal + trendline logic of the Smart Radar bot):
         as a fractal (2 left / 2 right) -> enter BUY at next bar open.
   SELL: triangle support breaks DOWN  -> price builds a LOWER HIGH -> high confirmed
         as a fractal -> enter SELL.
+  TREND FILTER (4h): trend from the last 3 confirmed 4h fractal highs and lows.
+        Uptrend   (HH + HL)  -> only BUY after a triangle breakout.
+        Downtrend (LH + LL)  -> only SELL after a triangle breakout.
+        Sideways / unclear   -> no trade.
   SL  : beyond the whole triangle (below its lowest pivot for BUY, above its highest
         pivot for SELL) + small ATR buffer.   (SL_MODE = "fractal" = old tight stop)
   TPs : TP1..TP5 at 1R, 2R, 3R, 4R, 5R.  Scale-out: 20% of the position at each TP.
@@ -30,6 +34,12 @@ DAYS = 90
 RESOLUTION = "5"            # 5-minute candles
 TP_LEVELS = [1, 2, 3, 4, 5]  # in R multiples
 BE_AFTER_TP = 1             # BE variant: move SL to entry after this TP
+
+TREND_FILTER = True         # use the higher-timeframe trend filter
+TREND_TF = "4h"             # timeframe used to judge the trend
+TREND_MODE = "strict"       # "strict": 3 highs AND 3 lows all rising/falling
+                            # "loose" : last fractal beyond the first one (highs and lows)
+TREND_AT_ENTRY = True       # cancel the setup if the trend changed before entry
 
 PIVOT_LEFT = 2              # fractal = 2 bars left / 2 bars right
 PIVOT_RIGHT = 2
@@ -154,6 +164,38 @@ def atr_series(df):
     return tr.rolling(ATR_PERIOD).mean().to_numpy()
 
 
+def trend_series(df):
+    """Trend per 5m bar from 4h fractals (only fully closed 4h bars -> no look-ahead).
+    +1 = uptrend, -1 = downtrend, 0 = sideways/unclear."""
+    d4 = df.resample(TREND_TF, label="left", closed="left").agg({
+        "Open": "first", "High": "max", "Low": "min", "Close": "last"}
+    ).dropna(subset=["Open", "High", "Low", "Close"])
+    h4, l4 = d4["High"].to_numpy(float), d4["Low"].to_numpy(float)
+    hi, lo = [], []
+    state = np.zeros(len(d4), dtype=int)
+    for j in range(len(d4)):
+        p = j - PIVOT_RIGHT
+        if p - PIVOT_LEFT >= 0:
+            wh = h4[p - PIVOT_LEFT: p + PIVOT_RIGHT + 1]
+            wl = l4[p - PIVOT_LEFT: p + PIVOT_RIGHT + 1]
+            if h4[p] >= wh.max() and np.sum(wh == h4[p]) == 1:
+                hi.append(h4[p])
+            if l4[p] <= wl.min() and np.sum(wl == l4[p]) == 1:
+                lo.append(l4[p])
+        if len(hi) >= 3 and len(lo) >= 3:
+            a, b, c3 = hi[-3:]
+            x, y, z = lo[-3:]
+            if TREND_MODE == "strict":
+                up, down = (a < b < c3 and x < y < z), (a > b > c3 and x > y > z)
+            else:
+                up, down = (c3 > a and z > x), (c3 < a and z < x)
+            state[j] = 1 if up else (-1 if down else 0)
+    ends = d4.index + pd.Timedelta(TREND_TF)
+    when = df.index + pd.Timedelta(minutes=int(RESOLUTION))   # bar close time
+    pos = ends.searchsorted(when, side="right") - 1
+    return np.where(pos >= 0, state[np.clip(pos, 0, None)], 0)
+
+
 def line_at(p1, p2, j):
     slope = (p2["price"] - p1["price"]) / (p2["i"] - p1["i"])
     return p2["price"] + slope * (j - p2["i"])
@@ -195,6 +237,10 @@ def backtest_df(symbol, df):
     o, h, l, c = (df[x].to_numpy(float) for x in ("Open", "High", "Low", "Close"))
     atr = atr_series(df)
     n = len(df)
+    trend = trend_series(df) if TREND_FILTER else np.zeros(n, dtype=int)
+    if TREND_FILTER:
+        print(f"{symbol}: {TREND_TF} trend share -> up {100 * np.mean(trend == 1):.0f}% | "
+              f"down {100 * np.mean(trend == -1):.0f}% | sideways {100 * np.mean(trend == 0):.0f}%")
     max_setup_bars = int(MAX_SETUP_HOURS * 60 / int(RESOLUTION))
 
     highs, lows = [], []
@@ -240,6 +286,8 @@ def backtest_df(symbol, df):
             if sig:
                 side, sl = sig
                 setup = None
+                if TREND_FILTER and TREND_AT_ENTRY and trend[i] != (1 if side == "BUY" else -1):
+                    continue
                 entry = o[i + 1]
                 risk = entry - sl if side == "BUY" else sl - entry
                 if (risk > 0 and MIN_RISK_ATR * atr[i] <= risk <= MAX_RISK_ATR * atr[i]
@@ -277,10 +325,10 @@ def backtest_df(symbol, df):
         buf = BREAKOUT_BUFFER_ATR * atr[i]
         tri_low = min(s1["price"], s2["price"])
         tri_high = max(r1["price"], r2["price"])
-        if c[i] > res_now + buf and c[i - 1] <= res_prev + buf:
+        if c[i] > res_now + buf and c[i - 1] <= res_prev + buf and (not TREND_FILTER or trend[i] == 1):
             setup = {"dir": "LONG", "bi": i, "ref": s2["price"],
                      "tri_low": tri_low, "tri_high": tri_high}
-        elif c[i] < sup_now - buf and c[i - 1] >= sup_prev - buf:
+        elif c[i] < sup_now - buf and c[i - 1] >= sup_prev - buf and (not TREND_FILTER or trend[i] == -1):
             setup = {"dir": "SHORT", "bi": i, "ref": r2["price"],
                      "tri_low": tri_low, "tri_high": tri_high}
 
@@ -303,7 +351,7 @@ def stats(tr, col):
 
 def report(tr):
     total = len(tr)
-    print(f"\n=== TP / SL counts ({total} trades, SL mode: {SL_MODE}) ===")
+    print(f"\n=== TP / SL counts ({total} trades, SL mode: {SL_MODE}, trend filter: {TREND_FILTER}/{TREND_MODE}) ===")
     for k, m in enumerate(TP_LEVELS, start=1):
         cnt = int((tr["tp_reached"] >= k).sum())
         print(f"TP{k} ({m}R) reached: {cnt:4d}  ({100 * cnt / total:.1f}%)")
