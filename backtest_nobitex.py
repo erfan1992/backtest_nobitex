@@ -2,9 +2,9 @@
 Backtest on 5-minute candles (Nobitex / Binance data), multi-TP version.
 
 Strategy (fractal + trendline logic of the Smart Radar bot):
-  BUY : triangle resistance breaks UP -> price builds a HIGHER LOW -> low confirmed
+  BUY : a zone/trendline (triangle) breaks UP -> price builds a HIGHER LOW -> low confirmed
         as a fractal (2 left / 2 right) -> enter BUY at next bar open.
-  SELL: triangle support breaks DOWN  -> price builds a LOWER HIGH -> high confirmed
+  SELL: a zone/trendline breaks DOWN  -> price builds a LOWER HIGH -> high confirmed
         as a fractal -> enter SELL.
   TREND FILTER (4h): trend from the last 3 confirmed 4h fractal highs and lows.
         Uptrend   (HH + HL)  -> only BUY after a triangle breakout.
@@ -40,6 +40,7 @@ TREND_TF = "4h"             # timeframe used to judge the trend
 TREND_MODE = "strict"       # "strict": 3 highs AND 3 lows all rising/falling
                             # "loose" : last fractal beyond the first one (highs and lows)
 TREND_AT_ENTRY = True       # cancel the setup if the trend changed before entry
+ALLOW_SIDEWAYS = False      # True = also trade both directions when 4h trend is unclear
 
 PIVOT_LEFT = 2              # fractal = 2 bars left / 2 bars right
 PIVOT_RIGHT = 2
@@ -47,7 +48,9 @@ ATR_PERIOD = 14
 BREAKOUT_BUFFER_ATR = 0.15  # close must be this far beyond the line
 SL_MODE = "triangle"        # "triangle" (beyond whole triangle) or "fractal" (tight)
 SL_BUFFER_ATR = 0.1         # SL distance beyond the triangle / fractal
-TRIANGLE_ONLY = True        # require converging trendlines (triangle/wedge)
+BREAKOUT_MODE = "any"       # "any" = trendline OR horizontal zone, "triangle" = trendline only,
+                            # "zone" = horizontal S/R zone only
+TRIANGLE_ONLY = False       # True = a trendline break counts only if the lines converge
 CONVERGE_RATIO = 0.9        # gap now must be < 90% of the gap at the start
 MAX_SETUP_HOURS = 36        # cancel the setup if no entry within this time
 MAX_HOLD_BARS = 576         # 576 x 5m = 48h, then close the rest at market
@@ -196,6 +199,11 @@ def trend_series(df):
     return np.where(pos >= 0, state[np.clip(pos, 0, None)], 0)
 
 
+def trend_ok(tr_now, direction):
+    """direction: +1 = buy, -1 = sell. Buy only in 4h uptrend, sell only in 4h downtrend."""
+    return tr_now == direction or (ALLOW_SIDEWAYS and tr_now == 0)
+
+
 def line_at(p1, p2, j):
     slope = (p2["price"] - p1["price"]) / (p2["i"] - p1["i"])
     return p2["price"] + slope * (j - p2["i"])
@@ -286,7 +294,7 @@ def backtest_df(symbol, df):
             if sig:
                 side, sl = sig
                 setup = None
-                if TREND_FILTER and TREND_AT_ENTRY and trend[i] != (1 if side == "BUY" else -1):
+                if TREND_FILTER and TREND_AT_ENTRY and not trend_ok(trend[i], 1 if side == "BUY" else -1):
                     continue
                 entry = o[i + 1]
                 risk = entry - sl if side == "BUY" else sl - entry
@@ -307,29 +315,49 @@ def backtest_df(symbol, df):
             if setup:
                 continue
 
-        # --- step 1: triangle trendline breakout ---
+        # --- step 1: breakout of a trendline (triangle) or of a horizontal zone ---
         if len(highs) < 2 or len(lows) < 2:
             continue
-        r1, r2 = highs[-2], highs[-1]
-        s1, s2 = lows[-2], lows[-1]
-        res_now, res_prev = line_at(r1, r2, i), line_at(r1, r2, i - 1)
-        sup_now, sup_prev = line_at(s1, s2, i), line_at(s1, s2, i - 1)
-
-        if TRIANGLE_ONLY:
-            a = min(r1["i"], s1["i"])
-            gap_start = line_at(r1, r2, a) - line_at(s1, s2, a)
-            gap_prev = res_prev - sup_prev
-            if gap_start <= 0 or gap_prev <= 0 or gap_prev >= CONVERGE_RATIO * gap_start:
-                continue
-
         buf = BREAKOUT_BUFFER_ATR * atr[i]
-        tri_low = min(s1["price"], s2["price"])
-        tri_high = max(r1["price"], r2["price"])
-        if c[i] > res_now + buf and c[i - 1] <= res_prev + buf and (not TREND_FILTER or trend[i] == 1):
-            setup = {"dir": "LONG", "bi": i, "ref": s2["price"],
+        long_b = short_b = False
+        tri_low = tri_high = ref_low = ref_high = None
+
+        if BREAKOUT_MODE in ("any", "triangle"):
+            r1, r2 = highs[-2], highs[-1]
+            s1, s2 = lows[-2], lows[-1]
+            res_now, res_prev = line_at(r1, r2, i), line_at(r1, r2, i - 1)
+            sup_now, sup_prev = line_at(s1, s2, i), line_at(s1, s2, i - 1)
+            line_ok = True
+            if TRIANGLE_ONLY:
+                a0 = min(r1["i"], s1["i"])
+                gap_start = line_at(r1, r2, a0) - line_at(s1, s2, a0)
+                gap_prev = res_prev - sup_prev
+                line_ok = gap_start > 0 and 0 < gap_prev < CONVERGE_RATIO * gap_start
+            if line_ok:
+                long_b = c[i] > res_now + buf and c[i - 1] <= res_prev + buf
+                short_b = c[i] < sup_now - buf and c[i - 1] >= sup_prev - buf
+                tri_low = min(s1["price"], s2["price"])
+                tri_high = max(r1["price"], r2["price"])
+                ref_low, ref_high = s2["price"], r2["price"]
+
+        if BREAKOUT_MODE in ("any", "zone") and not (long_b or short_b) \
+                and len(highs) >= 3 and len(lows) >= 3:
+            zres = max(p_["price"] for p_ in highs[-3:])      # resistance zone top
+            zsup = min(p_["price"] for p_ in lows[-3:])       # support zone bottom
+            if c[i] > zres + buf and c[i - 1] <= zres + buf:
+                long_b = True
+            elif c[i] < zsup - buf and c[i - 1] >= zsup - buf:
+                short_b = True
+            if long_b or short_b:
+                tri_low = zsup
+                tri_high = zres
+                ref_low, ref_high = lows[-1]["price"], highs[-1]["price"]
+
+        if long_b and (not TREND_FILTER or trend_ok(trend[i], 1)):
+            setup = {"dir": "LONG", "bi": i, "ref": ref_low,
                      "tri_low": tri_low, "tri_high": tri_high}
-        elif c[i] < sup_now - buf and c[i - 1] >= sup_prev - buf and (not TREND_FILTER or trend[i] == -1):
-            setup = {"dir": "SHORT", "bi": i, "ref": r2["price"],
+        elif short_b and (not TREND_FILTER or trend_ok(trend[i], -1)):
+            setup = {"dir": "SHORT", "bi": i, "ref": ref_high,
                      "tri_low": tri_low, "tri_high": tri_high}
 
     return trades
