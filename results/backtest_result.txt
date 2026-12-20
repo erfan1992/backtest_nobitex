@@ -1,31 +1,32 @@
 Downloading BTCUSDT (90 days, 5m) from binance ...
-BTCUSDT: 25920 bars, 2026-09-21 19:45:00+00:00 -> 2026-12-20 19:40:00+00:00
-BTCUSDT: 137 trades
+BTCUSDT: 25920 bars, 2026-09-21 19:50:00+00:00 -> 2026-12-20 19:45:00+00:00
+BTCUSDT: 4h trend share -> up 11% | down 10% | sideways 79%
+BTCUSDT: 40 trades
 
-=== TP / SL counts (137 trades, SL mode: triangle) ===
-TP1 (1R) reached:   68  (49.6%)
-TP2 (2R) reached:   42  (30.7%)
-TP3 (3R) reached:   30  (21.9%)
-TP4 (4R) reached:   25  (18.2%)
-TP5 (5R) reached:   18  (13.1%)
-Stopped out (SL) total: 101  | SL without any TP: 64 (46.7%)
-All TPs hit: 18 | timeout: 18
-Highest TP reached per trade: {'none': 69, 'TP1': 26, 'TP2': 12, 'TP3': 5, 'TP4': 7, 'TP5': 18}
-Median stop distance: 0.69% of price
+=== TP / SL counts (40 trades, SL mode: triangle, trend filter: True/strict) ===
+TP1 (1R) reached:   20  (50.0%)
+TP2 (2R) reached:   12  (30.0%)
+TP3 (3R) reached:   10  (25.0%)
+TP4 (4R) reached:    8  (20.0%)
+TP5 (5R) reached:    5  (12.5%)
+Stopped out (SL) total: 31  | SL without any TP: 20 (50.0%)
+All TPs hit: 5 | timeout: 4
+Highest TP reached per trade: {'none': 20, 'TP1': 8, 'TP2': 2, 'TP3': 2, 'TP4': 3, 'TP5': 5}
+Median stop distance: 0.58% of price
 
 === Fixed SL, 20% scale-out at each TP (gross) ===
-{'trades': 137, 'win%': 35.8, 'avgR': 0.039, 'totalR': 5.37, 'PF': 1.07, 'maxDD_R': 8.25}
+{'trades': 40, 'win%': 37.5, 'avgR': 0.049, 'totalR': 1.96, 'PF': 1.09, 'maxDD_R': 8.4}
 === Fixed SL (net, fee 0.20% per side) ===
-{'trades': 137, 'win%': 27.0, 'avgR': -0.775, 'totalR': -106.2, 'PF': 0.34, 'maxDD_R': 103.69}
+{'trades': 40, 'win%': 30.0, 'avgR': -1.015, 'totalR': -40.61, 'PF': 0.28, 'maxDD_R': 38.68}
 
 === SL to break-even after TP1 (gross) ===
-{'trades': 137, 'win%': 51.8, 'avgR': 0.002, 'totalR': 0.26, 'PF': 1.0, 'maxDD_R': 16.25}
+{'trades': 40, 'win%': 50.0, 'avgR': 0.115, 'totalR': 4.6, 'PF': 1.23, 'maxDD_R': 6.8}
 === Break-even variant (net) ===
-{'trades': 137, 'win%': 24.1, 'avgR': -0.812, 'totalR': -111.31, 'PF': 0.25, 'maxDD_R': 108.8}
+{'trades': 40, 'win%': 32.5, 'avgR': -0.949, 'totalR': -37.97, 'PF': 0.27, 'maxDD_R': 37.48}
 
 === Per side (fixed SL, net) ===
       trades  win%   avgR  totalR    PF  maxDD_R
-BUY     82.0  19.5 -1.047  -85.86  0.18    83.35
-SELL    55.0  38.2 -0.370  -20.34  0.63    26.89
+BUY     26.0  23.1 -1.395  -36.28  0.18    37.01
+SELL    14.0  42.9 -0.310   -4.34  0.64     5.22
 
 Trades saved to trades_nobitex.csv
