@@ -4,13 +4,24 @@ on:
   workflow_dispatch:
     inputs:
       symbols:
-        description: "Nobitex symbols, comma separated (e.g. BTCUSDT,ETHUSDT)"
+        description: "Symbols, comma separated (e.g. BTCUSDT,ETHUSDT)"
         required: false
         default: "BTCUSDT"
       days:
         description: "How many days back"
         required: false
         default: "90"
+      source:
+        description: "Data source: nobitex (only ~7 days of 5m) or binance (long history)"
+        required: false
+        default: "binance"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backtest
+  cancel-in-progress: false
 
 jobs:
   backtest:
@@ -30,20 +41,30 @@ jobs:
         env:
           SYMBOLS: ${{ github.event.inputs.symbols }}
           DAYS: ${{ github.event.inputs.days }}
+          SOURCE: ${{ github.event.inputs.source }}
         run: |
-          python backtest_nobitex.py "$SYMBOLS" "$DAYS" 2>&1 | tee backtest_output.txt
+          mkdir -p results
+          python backtest_nobitex.py "$SYMBOLS" "$DAYS" "$SOURCE" 2>&1 | tee results/backtest_result.txt
+          [ -f trades_nobitex.csv ] && mv trades_nobitex.csv results/trades_nobitex.csv || true
           {
             echo '### Nobitex 5m backtest'
             echo '```'
-            cat backtest_output.txt
+            cat results/backtest_result.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backtest-results
-          path: |
-            trades_nobitex.csv
-            backtest_output.txt
+      - name: Save results to repo
+        run: |
+          git config user.name "Backtest Bot"
+          git config user.email "backtest@users.noreply.github.com"
+          git add results/
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Update backtest results"
+          for i in 1 2 3; do
+            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}" && git push && exit 0
+            sleep 3
+          done
+          exit 1
