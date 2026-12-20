@@ -1,18 +1,22 @@
 """
-Backtest on Nobitex data, 5-minute timeframe, fixed RR 1:2.
+Backtest on 5-minute candles (Nobitex / Binance data), multi-TP version.
 
-Strategy (based on the Smart Radar bot logic: fractal pivots + trendlines):
-  BUY : triangle trendline (resistance) breaks UP  ->  price builds a HIGHER LOW
-        -> the low is confirmed as a fractal (2 left / 2 right)  -> enter BUY.
-  SELL: triangle trendline (support) breaks DOWN   ->  price builds a LOWER HIGH
-        -> the high is confirmed as a fractal                    -> enter SELL.
-  Entry = open of the bar after the fractal is confirmed.
-  SL    = beyond the confirming fractal (+ small ATR buffer).  TP = RR x risk.
-  If SL and TP are hit in the same bar, SL is assumed (conservative).
+Strategy (fractal + trendline logic of the Smart Radar bot):
+  BUY : triangle resistance breaks UP -> price builds a HIGHER LOW -> low confirmed
+        as a fractal (2 left / 2 right) -> enter BUY at next bar open.
+  SELL: triangle support breaks DOWN  -> price builds a LOWER HIGH -> high confirmed
+        as a fractal -> enter SELL.
+  SL  : beyond the whole triangle (below its lowest pivot for BUY, above its highest
+        pivot for SELL) + small ATR buffer.   (SL_MODE = "fractal" = old tight stop)
+  TPs : TP1..TP5 at 1R, 2R, 3R, 4R, 5R.  Scale-out: 20% of the position at each TP.
+  If SL and a TP are touched in the same bar, SL is assumed first (conservative).
+
+Two management variants are reported:
+  fixed : SL never moves.
+  BE    : after TP1 is hit, SL moves to entry (break-even).
 
 Usage:
     python backtest_nobitex.py [SYMBOLS] [DAYS] [nobitex|binance]
-    python backtest_nobitex.py BTCUSDT,ETHUSDT 90
 """
 import sys
 import time
@@ -24,21 +28,23 @@ import requests
 SYMBOLS = ["BTCUSDT"]
 DAYS = 90
 RESOLUTION = "5"            # 5-minute candles
-RR = 2.0
+TP_LEVELS = [1, 2, 3, 4, 5]  # in R multiples
+BE_AFTER_TP = 1             # BE variant: move SL to entry after this TP
 
 PIVOT_LEFT = 2              # fractal = 2 bars left / 2 bars right
 PIVOT_RIGHT = 2
 ATR_PERIOD = 14
 BREAKOUT_BUFFER_ATR = 0.15  # close must be this far beyond the line
-SL_BUFFER_ATR = 0.1         # SL distance beyond the fractal
+SL_MODE = "triangle"        # "triangle" (beyond whole triangle) or "fractal" (tight)
+SL_BUFFER_ATR = 0.1         # SL distance beyond the triangle / fractal
 TRIANGLE_ONLY = True        # require converging trendlines (triangle/wedge)
 CONVERGE_RATIO = 0.9        # gap now must be < 90% of the gap at the start
 MAX_SETUP_HOURS = 36        # cancel the setup if no entry within this time
-MAX_HOLD_BARS = 288         # 288 x 5m = 24h, then close at market
+MAX_HOLD_BARS = 576         # 576 x 5m = 48h, then close the rest at market
 MIN_RISK_ATR = 0.3          # skip trades with silly tiny/huge stops
+MAX_RISK_ATR = 15.0
 MIN_RISK_PCT = 0.0          # e.g. 0.5 = skip trades whose stop is < 0.5% of price
-MAX_RISK_ATR = 5.0
-FEE_PCT = 0.002             # fee per side (0.2%) -> adjust to your Nobitex tier
+FEE_PCT = 0.002             # fee per side (0.2%) -> adjust to your tier
 # -------------------------------------------------------------
 
 BASES = ["https://apiv2.nobitex.ir", "https://api.nobitex.ir"]   # tried in this order
@@ -153,31 +159,43 @@ def line_at(p1, p2, j):
     return p2["price"] + slope * (j - p2["i"])
 
 
-def simulate(h, l, c, start, side, entry, sl, tp):
-    risk = abs(entry - sl)
+def walk(h, l, c, start, side, entry, sl0, risk, be_after):
+    """Returns (levels_reached, exit_index, reason, be_active_at_exit)."""
+    n = len(TP_LEVELS)
+    buy = side == "BUY"
+    tps = [entry + (m * risk if buy else -m * risk) for m in TP_LEVELS]
+    sl, reached, be = sl0, 0, False
     end = min(start + MAX_HOLD_BARS, len(c))
     for k in range(start, end):
-        if side == "BUY":
-            if l[k] <= sl:
-                return -1.0, k, "SL"
-            if h[k] >= tp:
-                return RR, k, "TP"
-        else:
-            if h[k] >= sl:
-                return -1.0, k, "SL"
-            if l[k] <= tp:
-                return RR, k, "TP"
-    k = end - 1
-    r = (c[k] - entry) / risk if side == "BUY" else (entry - c[k]) / risk
-    return r, k, "TIMEOUT"
+        if (l[k] <= sl) if buy else (h[k] >= sl):
+            return reached, k, "SL", be
+        while reached < n and ((h[k] >= tps[reached]) if buy else (l[k] <= tps[reached])):
+            reached += 1
+            if be_after and reached >= be_after:
+                sl, be = entry, True
+        if reached == n:
+            return reached, k, f"TP{n}", be
+    return reached, end - 1, "TIMEOUT", be
+
+
+def result_r(reached, why, be, side, entry, risk, last_close):
+    n = len(TP_LEVELS)
+    frac = 1.0 / n
+    r = sum(frac * TP_LEVELS[j] for j in range(reached))
+    rem = 1.0 - frac * reached
+    if why == "SL":
+        r += rem * (0.0 if be else -1.0)
+    elif why == "TIMEOUT":
+        mtm = (last_close - entry) / risk if side == "BUY" else (entry - last_close) / risk
+        r += rem * mtm
+    return r
 
 
 def backtest_df(symbol, df):
     o, h, l, c = (df[x].to_numpy(float) for x in ("Open", "High", "Low", "Close"))
     atr = atr_series(df)
     n = len(df)
-    bar_minutes = int(RESOLUTION)
-    max_setup_bars = int(MAX_SETUP_HOURS * 60 / bar_minutes)
+    max_setup_bars = int(MAX_SETUP_HOURS * 60 / int(RESOLUTION))
 
     highs, lows = [], []
     setup = None
@@ -209,12 +227,14 @@ def backtest_df(symbol, df):
                 setup = None
             elif setup["dir"] == "LONG" and new_low and new_low["i"] > setup["bi"]:
                 if new_low["price"] > setup["ref"]:            # higher low confirmed
-                    sig = ("BUY", new_low["price"] - SL_BUFFER_ATR * atr[i])
+                    base = setup["tri_low"] if SL_MODE == "triangle" else new_low["price"]
+                    sig = ("BUY", base - SL_BUFFER_ATR * atr[i])
                 else:                                          # lower low -> setup dead
                     setup = None
             elif setup["dir"] == "SHORT" and new_high and new_high["i"] > setup["bi"]:
                 if new_high["price"] < setup["ref"]:           # lower high confirmed
-                    sig = ("SELL", new_high["price"] + SL_BUFFER_ATR * atr[i])
+                    base = setup["tri_high"] if SL_MODE == "triangle" else new_high["price"]
+                    sig = ("SELL", base + SL_BUFFER_ATR * atr[i])
                 else:
                     setup = None
             if sig:
@@ -224,13 +244,17 @@ def backtest_df(symbol, df):
                 risk = entry - sl if side == "BUY" else sl - entry
                 if (risk > 0 and MIN_RISK_ATR * atr[i] <= risk <= MAX_RISK_ATR * atr[i]
                         and 100 * risk / entry >= MIN_RISK_PCT):
-                    tp = entry + RR * risk if side == "BUY" else entry - RR * risk
-                    r, k, why = simulate(h, l, c, i + 1, side, entry, sl, tp)
+                    rf, kf, wf, bf = walk(h, l, c, i + 1, side, entry, sl, risk, 0)
+                    rb, kb, wb, bb = walk(h, l, c, i + 1, side, entry, sl, risk, BE_AFTER_TP)
+                    r_fixed = result_r(rf, wf, bf, side, entry, risk, c[kf])
+                    r_be = result_r(rb, wb, bb, side, entry, risk, c[kb])
                     fee_r = 2 * FEE_PCT * entry / risk
                     trades.append({"symbol": symbol, "side": side, "time": df.index[i + 1],
-                                   "entry": entry, "sl": sl, "tp": tp, "exit": why,
-                                   "bars": k - i, "R_gross": r, "R_net": r - fee_r})
-                    busy_until = k
+                                   "entry": entry, "sl": sl, "risk_pct": 100 * risk / entry,
+                                   "tp_reached": rf, "exit": wf, "bars": kf - i,
+                                   "R_fixed_gross": r_fixed, "R_fixed_net": r_fixed - fee_r,
+                                   "R_be_gross": r_be, "R_be_net": r_be - fee_r})
+                    busy_until = kf          # one trade at a time (fixed-SL path)
                 continue
             if setup:
                 continue
@@ -251,10 +275,14 @@ def backtest_df(symbol, df):
                 continue
 
         buf = BREAKOUT_BUFFER_ATR * atr[i]
+        tri_low = min(s1["price"], s2["price"])
+        tri_high = max(r1["price"], r2["price"])
         if c[i] > res_now + buf and c[i - 1] <= res_prev + buf:
-            setup = {"dir": "LONG", "bi": i, "ref": s2["price"]}
+            setup = {"dir": "LONG", "bi": i, "ref": s2["price"],
+                     "tri_low": tri_low, "tri_high": tri_high}
         elif c[i] < sup_now - buf and c[i - 1] >= sup_prev - buf:
-            setup = {"dir": "SHORT", "bi": i, "ref": r2["price"]}
+            setup = {"dir": "SHORT", "bi": i, "ref": r2["price"],
+                     "tri_low": tri_low, "tri_high": tri_high}
 
     return trades
 
@@ -274,16 +302,33 @@ def stats(tr, col):
 
 
 def report(tr):
-    print("\n=== Overall (gross, no fees) ===")
-    print(stats(tr, "R_gross"))
-    print(f"=== Overall (net, fee {FEE_PCT*100:.2f}% per side) ===")
-    print(stats(tr, "R_net"))
-    print("\n=== Per symbol (net) ===")
-    print(pd.DataFrame({s: stats(g, "R_net") for s, g in tr.groupby("symbol")}).T.to_string())
-    print("\n=== Per side (net) ===")
-    print(pd.DataFrame({s: stats(g, "R_net") for s, g in tr.groupby("side")}).T.to_string())
-    print("\nExit reasons:", tr["exit"].value_counts().to_dict())
-    print(f"Break-even win rate at RR 1:{RR:g} (no fees): {100 / (1 + RR):.1f}%")
+    total = len(tr)
+    print(f"\n=== TP / SL counts ({total} trades, SL mode: {SL_MODE}) ===")
+    for k, m in enumerate(TP_LEVELS, start=1):
+        cnt = int((tr["tp_reached"] >= k).sum())
+        print(f"TP{k} ({m}R) reached: {cnt:4d}  ({100 * cnt / total:.1f}%)")
+    sl_no_tp = int(((tr["exit"] == "SL") & (tr["tp_reached"] == 0)).sum())
+    sl_any = int((tr["exit"] == "SL").sum())
+    full = int((tr["exit"] == f"TP{len(TP_LEVELS)}").sum())
+    tmo = int((tr["exit"] == "TIMEOUT").sum())
+    print(f"Stopped out (SL) total: {sl_any}  | SL without any TP: {sl_no_tp} "
+          f"({100 * sl_no_tp / total:.1f}%)")
+    print(f"All TPs hit: {full} | timeout: {tmo}")
+    print("Highest TP reached per trade:",
+          {f"TP{k}" if k else "none": int((tr["tp_reached"] == k).sum())
+           for k in range(len(TP_LEVELS) + 1)})
+    print(f"Median stop distance: {tr['risk_pct'].median():.2f}% of price")
+
+    print("\n=== Fixed SL, 20% scale-out at each TP (gross) ===")
+    print(stats(tr, "R_fixed_gross"))
+    print(f"=== Fixed SL (net, fee {FEE_PCT * 100:.2f}% per side) ===")
+    print(stats(tr, "R_fixed_net"))
+    print(f"\n=== SL to break-even after TP{BE_AFTER_TP} (gross) ===")
+    print(stats(tr, "R_be_gross"))
+    print("=== Break-even variant (net) ===")
+    print(stats(tr, "R_be_net"))
+    print("\n=== Per side (fixed SL, net) ===")
+    print(pd.DataFrame({s: stats(g, "R_fixed_net") for s, g in tr.groupby("side")}).T.to_string())
 
 
 def main():
