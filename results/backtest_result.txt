@@ -1,0 +1,22 @@
+Downloading BTCUSDT (90 days, 5m) from binance ...
+BTCUSDT: 25920 bars, 2026-09-21 19:35:00+00:00 -> 2026-12-20 19:30:00+00:00
+BTCUSDT: 514 trades
+
+=== Overall (gross, no fees) ===
+{'trades': 514, 'win%': 33.1, 'avgR': -0.008, 'totalR': -4.3, 'PF': 0.99, 'maxDD_R': 37.27}
+=== Overall (net, fee 0.20% per side) ===
+{'trades': 514, 'win%': 15.2, 'avgR': -2.922, 'totalR': -1501.67, 'PF': 0.04, 'maxDD_R': 1498.22}
+
+=== Per symbol (net) ===
+         trades  win%   avgR   totalR    PF  maxDD_R
+BTCUSDT   514.0  15.2 -2.922 -1501.67  0.04  1498.22
+
+=== Per side (net) ===
+      trades  win%   avgR  totalR    PF  maxDD_R
+BUY    253.0  12.6 -3.254 -823.19  0.03   819.74
+SELL   261.0  17.6 -2.600 -678.48  0.06   672.41
+
+Exit reasons: {'SL': 342, 'TP': 169, 'TIMEOUT': 3}
+Break-even win rate at RR 1:2 (no fees): 33.3%
+
+Trades saved to trades_nobitex.csv
