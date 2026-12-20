@@ -36,6 +36,7 @@ CONVERGE_RATIO = 0.9        # gap now must be < 90% of the gap at the start
 MAX_SETUP_HOURS = 36        # cancel the setup if no entry within this time
 MAX_HOLD_BARS = 288         # 288 x 5m = 24h, then close at market
 MIN_RISK_ATR = 0.3          # skip trades with silly tiny/huge stops
+MIN_RISK_PCT = 0.0          # e.g. 0.5 = skip trades whose stop is < 0.5% of price
 MAX_RISK_ATR = 5.0
 FEE_PCT = 0.002             # fee per side (0.2%) -> adjust to your Nobitex tier
 # -------------------------------------------------------------
@@ -47,6 +48,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (backtest)"}
 
 # ------------------------- data -------------------------
 _base_idx = 0
+_empty_logged = 0
 
 
 def fetch_chunk(symbol, t0, t1):
@@ -64,6 +66,10 @@ def fetch_chunk(symbol, t0, t1):
                 continue
             d = r.json()
             if d.get("s") != "ok" or not d.get("t"):
+                global _empty_logged
+                if _empty_logged < 3:
+                    _empty_logged += 1
+                    print(f"  empty chunk {pd.to_datetime(t0, unit='s')} -> response: {str(d)[:150]}")
                 return None
             return pd.DataFrame({"t": d["t"], "Open": d["o"], "High": d["h"],
                                  "Low": d["l"], "Close": d["c"], "Volume": d.get("v", [0] * len(d["t"]))})
@@ -176,7 +182,8 @@ def backtest_df(symbol, df):
                 setup = None
                 entry = o[i + 1]
                 risk = entry - sl if side == "BUY" else sl - entry
-                if risk > 0 and MIN_RISK_ATR * atr[i] <= risk <= MAX_RISK_ATR * atr[i]:
+                if (risk > 0 and MIN_RISK_ATR * atr[i] <= risk <= MAX_RISK_ATR * atr[i]
+                        and 100 * risk / entry >= MIN_RISK_PCT):
                     tp = entry + RR * risk if side == "BUY" else entry - RR * risk
                     r, k, why = simulate(h, l, c, i + 1, side, entry, sl, tp)
                     fee_r = 2 * FEE_PCT * entry / risk
