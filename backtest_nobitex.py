@@ -40,19 +40,26 @@ MAX_RISK_ATR = 5.0
 FEE_PCT = 0.002             # fee per side (0.2%) -> adjust to your Nobitex tier
 # -------------------------------------------------------------
 
-API = "https://api.nobitex.ir/market/udf/history"
+BASES = ["https://apiv2.nobitex.ir", "https://api.nobitex.ir"]   # tried in this order
+PATH = "/market/udf/history"
 HEADERS = {"User-Agent": "Mozilla/5.0 (backtest)"}
 
 
 # ------------------------- data -------------------------
+_base_idx = 0
+
+
 def fetch_chunk(symbol, t0, t1):
-    for attempt in range(3):
+    global _base_idx
+    for attempt in range(3 * len(BASES)):
+        base = BASES[_base_idx % len(BASES)]
         try:
-            r = requests.get(API, params={"symbol": symbol, "resolution": RESOLUTION,
-                                          "from": int(t0), "to": int(t1)},
+            r = requests.get(base + PATH, params={"symbol": symbol, "resolution": RESOLUTION,
+                                                  "from": int(t0), "to": int(t1)},
                              headers=HEADERS, timeout=30)
             if r.status_code != 200:
-                print(f"  HTTP {r.status_code}: {r.text[:120]}")
+                print(f"  {base} -> HTTP {r.status_code}: {r.text[:120]}")
+                _base_idx += 1                      # switch to the other base URL
                 time.sleep(2)
                 continue
             d = r.json()
@@ -61,7 +68,8 @@ def fetch_chunk(symbol, t0, t1):
             return pd.DataFrame({"t": d["t"], "Open": d["o"], "High": d["h"],
                                  "Low": d["l"], "Close": d["c"], "Volume": d.get("v", [0] * len(d["t"]))})
         except Exception as exc:
-            print(f"  request error: {exc}")
+            print(f"  {base} -> request error: {exc}")
+            _base_idx += 1
             time.sleep(2)
     return None
 
